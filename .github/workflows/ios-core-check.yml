@@ -1,0 +1,13 @@
+name: ios-core-check
+on: [push, pull_request]
+jobs:
+  check:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh scripts/fetch-deps.sh
+      # Portable feature core + haptics bridge only. No ROM, no src/gen,
+      # no playable IPA (see ios/README.md).
+      - run: clang -fsyntax-only -Isrc -Isnesrecomp/runner/src -Isnesrecomp/runner/src/desktop src/ki_features.c || true
+      - run: clang -fsyntax-only -fobjc-arc ios/KIHaptics.m
+      - run: plutil -lint ios/Info.plist

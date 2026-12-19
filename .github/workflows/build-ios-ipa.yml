@@ -1,0 +1,39 @@
+name: Build iOS IPA
+# Manual only. Builds the SETUP HOST (no ROM, no src/gen in CI) for
+# arm64 iOS and packages an unsigned IPA artifact. Sign with your own
+# method. NOTE: the desktop OpenGL/ImGui host has no finished iOS app
+# target yet (see ios/README.md), so this workflow is the packaging
+# pipeline and may fail at the CMake/build step until the iOS host
+# work lands.
+on:
+  workflow_dispatch:
+jobs:
+  ipa:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned snesrecomp + recomp-ui
+        run: sh scripts/fetch-deps.sh
+      - name: Configure (iOS arm64, setup host)
+        run: >
+          cmake -S . -B build-ios -G Xcode
+          -DCMAKE_SYSTEM_NAME=iOS
+          -DCMAKE_OSX_SYSROOT=iphoneos
+          -DCMAKE_OSX_ARCHITECTURES=arm64
+          -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+          -DSNESRECOMP_SETUP_HOST=ON
+          -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO
+      - name: Build
+        run: cmake --build build-ios --config Release -- -sdk iphoneos CODE_SIGNING_ALLOWED=NO
+      - name: Package unsigned IPA
+        run: |
+          BIN=$(find build-ios -name KillerInstinctSNESRecomp -type f | head -1)
+          test -n "$BIN"
+          rm -rf Payload && mkdir -p Payload/KillerInstinct.app
+          cp "$BIN" Payload/KillerInstinct.app/KillerInstinctSNESRecomp
+          cp ios/Info.plist Payload/KillerInstinct.app/Info.plist
+          zip -r KillerInstinct-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KillerInstinct-unsigned-ipa
+          path: KillerInstinct-unsigned.ipa
