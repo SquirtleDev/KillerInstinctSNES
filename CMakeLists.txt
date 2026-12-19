@@ -107,6 +107,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
         MACOSX_BUNDLE_SHORT_VERSION_STRING 0.1.0
         XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER com.squirtledev.killerinstinctsnesrecomp
         XCODE_ATTRIBUTE_EXECUTABLE_NAME KillerInstinctSNESRecomp
+        # Xcode otherwise GENERATES an Info.plist from build settings and
+        # ignores ios/Info.plist -- the generated one lacked
+        # CFBundleExecutable, so LiveContainer mapped "...app/(null)".
+        XCODE_ATTRIBUTE_GENERATE_INFOPLIST_FILE NO
+        XCODE_ATTRIBUTE_INFOPLIST_FILE ${CMAKE_SOURCE_DIR}/ios/Info.plist
         XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED NO
         XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED NO
         XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY ""
