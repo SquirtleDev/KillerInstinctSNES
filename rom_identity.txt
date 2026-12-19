@@ -1,0 +1,26 @@
+# ROM identity for Killer Instinct — the single source of truth.
+#
+# Read by three consumers, so a revision change is made once, here:
+#   - the build   (CMake generates snesrecomp_rom_identity.h from this file)
+#   - tools/regen.sh
+#   - .github/workflows/release.yml
+#
+# Format is `key = value`, one per line; `#` starts a comment. Values may be
+# quoted. Leaving a digest empty means the build cannot verify a ROM it is
+# handed — it will say so rather than accept it.
+
+display_name    = Killer Instinct
+rom_file        = KillerInstinct.sfc
+# Every digest of the bare image (copier header stripped), so the Retro
+# catalog can take a submission's identity from this file rather than ask
+# the submitter to hash the ROM again. The build verifies on crc32/sha256.
+expected_crc32  = 09e9a04e
+expected_md5    = c9b698cf98f1aede7a87c1e449384632
+expected_sha1   = d31ae8e41c743c9ad8b6d43bbbbe660151f052df
+expected_sha256 = 7a5261f1a5e84b67483c79fb002ce1539f2360f88333bda60f12e617d86e0def
+rom_size        = 4194304
+mapping         = hirom
+region          = USA
+# What a mod package's [[target]] game_id must name to apply to this title
+# (snesrecomp/docs/MOD_PACKAGES.md). Stable across revisions on purpose.
+game_id         = killerinstinct-usa
