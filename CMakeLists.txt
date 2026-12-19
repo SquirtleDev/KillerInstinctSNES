@@ -82,7 +82,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     # Xcode needs an app bundle (Info.plist, bundle id) and explicit
     # no-signing attributes for the unsigned IPA pipeline.
     target_sources(KillerInstinctSNESRecomp PRIVATE
-        ios/ios_platform_stubs.c
+        ios/ios_rom_import.m
         ios/ios_content_helper_stub.cpp)
     # host_main.c's required-mod-packages block dereferences
     # RecompLauncherCModProvider/RecompLauncherCModFeature, whose full
@@ -102,10 +102,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
         MACOSX_BUNDLE TRUE
         MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/ios/Info.plist
         MACOSX_BUNDLE_BUNDLE_NAME KillerInstinctSNESRecomp
-        MACOSX_BUNDLE_GUI_IDENTIFIER com.squirtledev.killerinstinctsnesrecomp
+        MACOSX_BUNDLE_GUI_IDENTIFIER com.killerinstinct.snes
         MACOSX_BUNDLE_BUNDLE_VERSION 1
         MACOSX_BUNDLE_SHORT_VERSION_STRING 0.1.0
-        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER com.squirtledev.killerinstinctsnesrecomp
+        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER com.killerinstinct.snes
         XCODE_ATTRIBUTE_EXECUTABLE_NAME KillerInstinctSNESRecomp
         # Xcode otherwise GENERATES an Info.plist from build settings and
         # ignores ios/Info.plist -- the generated one lacked
@@ -132,7 +132,21 @@ snesrecomp_rom_identity(KillerInstinctSNESRecomp ${CMAKE_SOURCE_DIR}/rom_identit
 # That is what release zips contain; the player's machine produces the
 # playable binary from their own ROM. Without the option an empty src/gen/ is
 # still a hard error (the framework owns the message).
-snesrecomp_target_generated_code(KillerInstinctSNESRecomp ${CMAKE_SOURCE_DIR}/src/gen)
+option(KI_INTERPRETER_ONLY
+    "Link empty dispatch tables and run the imported ROM on the interpreter tier (iOS CI: no src/gen, no setup host)"
+    OFF)
+if(KI_INTERPRETER_ONLY)
+    # NOT SNESRECOMP_SETUP_HOST: that build refuses to boot a guest and was
+    # a black screen on iOS. Empty tables + no setup define = SnesInit
+    # boots and the interpreter tier executes the imported ROM (it already
+    # ran 99.9869% of cycles in the generated build). See
+    # ios/interpreter_dispatch.c.
+    target_sources(KillerInstinctSNESRecomp PRIVATE ios/interpreter_dispatch.c)
+    target_compile_definitions(KillerInstinctSNESRecomp PRIVATE KI_INTERPRETER_ONLY=1)
+    message(STATUS "KillerInstinctSNESRecomp: INTERPRETER ONLY -- imported ROM runs on the interpreter tier")
+else()
+    snesrecomp_target_generated_code(KillerInstinctSNESRecomp ${CMAKE_SOURCE_DIR}/src/gen)
+endif()
 
 # The mod catalog. This names WHERE the packages are; the framework owns the
 # layout they are staged into beside the executable, and stages them on every
@@ -168,7 +182,7 @@ snesrecomp_target_sdl(KillerInstinctSNESRecomp)
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
   # iOS haptics bridge (no-op symbols elsewhere via weak KiHaptic).
   target_sources(KillerInstinctSNESRecomp PRIVATE ios/KIHaptics.m)
-  target_link_libraries(KillerInstinctSNESRecomp PRIVATE "-framework UIKit")
+  target_link_libraries(KillerInstinctSNESRecomp PRIVATE "-framework UIKit" "-framework UniformTypeIdentifiers")
 endif()
 
 # The desktop host: launcher flow, ROM resolution, config.ini + [KeyMap],
