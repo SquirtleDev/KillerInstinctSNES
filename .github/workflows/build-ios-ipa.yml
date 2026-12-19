@@ -1,4 +1,4 @@
-name: Build iOS IPA
+name: Build SNES IPA
 # Manual only. Builds the SETUP HOST (no ROM, no src/gen in CI) for
 # arm64 iOS and packages an unsigned IPA artifact. Sign with your own
 # method. NOTE: the desktop OpenGL/ImGui host has no finished iOS app
@@ -29,13 +29,23 @@ jobs:
         run: cmake --build build-ios --config Release -- -sdk iphoneos CODE_SIGNING_ALLOWED=NO
       - name: Package unsigned IPA
         run: |
-          BIN=$(find build-ios -name KillerInstinctSNESRecomp -type f | head -1)
-          test -n "$BIN"
-          rm -rf Payload && mkdir -p Payload/KillerInstinct.app
-          cp "$BIN" Payload/KillerInstinct.app/KillerInstinctSNESRecomp
-          cp ios/Info.plist Payload/KillerInstinct.app/Info.plist
-          zip -r KillerInstinct-unsigned.ipa Payload
+          # Package the whole Xcode-built .app bundle. Hand-assembling
+          # Payload/<name>.app from the raw binary + ios/Info.plist shipped
+          # a bundle whose Info.plist lacked CFBundleExecutable, so
+          # LiveContainer tried to map "...app/(null)".
+          APP=$(find build-ios -name 'KillerInstinctSNESRecomp.app' -type d | head -1)
+          test -n "$APP"
+          rm -rf Payload && mkdir Payload
+          cp -R "$APP" Payload/
+          BUNDLE=Payload/KillerInstinctSNESRecomp.app
+          EXEC=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$BUNDLE/Info.plist")
+          echo "CFBundleExecutable=$EXEC"
+          test -n "$EXEC"
+          test -f "$BUNDLE/$EXEC"
+          chmod +x "$BUNDLE/$EXEC"
+          ls -la "$BUNDLE"
+          zip -r KillerInstinctSNES.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
-          name: KillerInstinct-unsigned-ipa
-          path: KillerInstinct-unsigned.ipa
+          name: KillerInstinctSNES
+          path: KillerInstinctSNES.ipa
