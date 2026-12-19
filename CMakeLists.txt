@@ -58,6 +58,16 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     endfunction()
 endif()
 
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    # Framework desktop helpers that spawn processes cannot build/run in
+    # an iOS app: launcher_picker.c popen()s a shell file chooser and
+    # content_helper.cpp fork/exec()s a helper. Swap in inert iOS stubs
+    # (ROM import is via Files/Documents on iOS).
+    list(REMOVE_ITEM SNESRECOMP_RUNNER_SOURCES
+        ${SNESRECOMP_ROOT}/runner/src/launcher_picker.c
+        ${SNESRECOMP_ROOT}/runner/src/content_helper.cpp)
+endif()
+
 add_executable(KillerInstinctSNESRecomp
     ${SNESRECOMP_RUNNER_SOURCES}
     src/main.c
@@ -66,6 +76,41 @@ add_executable(KillerInstinctSNESRecomp
     src/gen_stubs.c
     src/ki_features.c
 )
+
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    # A plain command-line executable target is not a valid iOS app:
+    # Xcode needs an app bundle (Info.plist, bundle id) and explicit
+    # no-signing attributes for the unsigned IPA pipeline.
+    target_sources(KillerInstinctSNESRecomp PRIVATE
+        ios/ios_platform_stubs.c
+        ios/ios_content_helper_stub.cpp)
+    # host_main.c's required-mod-packages block dereferences
+    # RecompLauncherCModProvider/RecompLauncherCModFeature, whose full
+    # definitions live in recomp-ui's recomp_launcher.h -- normally
+    # included only under RECOMP_LAUNCHER, which the skipped desktop
+    # launcher would have defined. Force-include the header for that
+    # one TU so the types are complete; do NOT define RECOMP_LAUNCHER
+    # (that un-gates launcher call sites and trades this for link
+    # errors). This was run #6's exit-65 compile failure.
+    target_include_directories(KillerInstinctSNESRecomp PRIVATE
+        ${CMAKE_SOURCE_DIR}/recomp-ui/src)
+    set_source_files_properties(
+        ${SNESRECOMP_ROOT}/runner/src/desktop/host_main.c
+        PROPERTIES COMPILE_OPTIONS
+        "-include;${CMAKE_SOURCE_DIR}/recomp-ui/src/recomp_launcher.h")
+    set_target_properties(KillerInstinctSNESRecomp PROPERTIES
+        MACOSX_BUNDLE TRUE
+        MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/ios/Info.plist
+        MACOSX_BUNDLE_BUNDLE_NAME KillerInstinctSNESRecomp
+        MACOSX_BUNDLE_GUI_IDENTIFIER com.squirtledev.killerinstinctsnesrecomp
+        MACOSX_BUNDLE_BUNDLE_VERSION 1
+        MACOSX_BUNDLE_SHORT_VERSION_STRING 0.1.0
+        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER com.squirtledev.killerinstinctsnesrecomp
+        XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED NO
+        XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED NO
+        XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY ""
+        XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2")
+endif()
 
 # ROM identity. rom_identity.txt is the one place the digests live: the build
 # turns it into snesrecomp_rom_identity.h (SNESRECOMP_ROM_EXPECTED_SHA256 and

@@ -30,6 +30,9 @@
 #include "ki_features.h"
 #include "snesrecomp_rom_identity.h"  /* generated from rom_identity.txt */
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 #ifndef __ANDROID__
 #define SDL_MAIN_HANDLED 1
 #endif
@@ -96,7 +99,21 @@ static const SnesDesktopHostGame kGameHost = {
 #ifndef __ANDROID__
 #undef main   /* desktop: keep plain main() even if SDL_main.h remapped it */
 #endif
-int main(int argc, char **argv)
+static int KiMain(int argc, char **argv)
 {
     return snesrecomp_desktop_main(&kGameHost, argc, argv);
 }
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+/* SDL_MAIN_HANDLED is defined target-wide, so SDL does not provide the
+ * iOS entry point: route main() through SDL_RunApp, which runs
+ * UIApplicationMain and calls KiMain from the app delegate. A plain
+ * main() never starts the UIKit run loop. */
+int main(int argc, char **argv)
+{
+    return SDL_RunApp(argc, argv, KiMain, NULL);
+}
+#elif defined(__ANDROID__)
+int SDL_main(int argc, char **argv) { return KiMain(argc, argv); }
+#else
+int main(int argc, char **argv) { return KiMain(argc, argv); }
+#endif
