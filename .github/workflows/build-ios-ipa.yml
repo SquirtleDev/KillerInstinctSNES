@@ -12,6 +12,8 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
       - name: Fetch pinned snesrecomp + recomp-ui
         run: sh scripts/fetch-deps.sh
       - name: Configure (iOS arm64, setup host)
