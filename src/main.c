@@ -48,6 +48,14 @@ static const char kKiConfig[] =
   "[General]\nAutosave = 0\nDisableFrameDelay = 0\n"
   "[Graphics]\nWindowSize = Auto\nFullscreen = 0\nWindowScale = 3\n"
   "NewRenderer = 1\nIgnoreAspectRatio = 0\nNoSpriteLimits = 1\n"
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+  /* No desktop OpenGL presenter on iOS: SDL's Metal renderer presents,
+   * and Mode7 HD supersampling (which forces the GL presenter) is off. */
+  "Renderer = metal\nMode7Enabled = 0\n"
+#endif
+#endif
   "[Sound]\nEnableAudio = 1\nVolume = 100\nAudioFreq = 32000\nAudioChannels = 2\nAudioSamples = 512\n"
   "[KeyMap]\nFullscreen = Alt+Return\nReset = Ctrl+r\nPause = Shift+p\nPauseDimmed = p\n"
   "Turbo = Tab\nWindowBigger = Ctrl+Up\nWindowSmaller = Ctrl+Down\n"

@@ -3,6 +3,13 @@ project(KillerInstinctSNESRecomp C CXX)
 
 set(CMAKE_C_STANDARD 11)
 
+# iOS has no desktop OpenGL: presentation goes through SDL's Metal
+# renderer, so the optional HD GPU consumer (desktop GL 3.3) stays off.
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set(SNESRECOMP_HD_GPU OFF CACHE BOOL
+        "Build the optional desktop HD GPU consumer" FORCE)
+endif()
+
 # Release pin for lobby matching. Release builds stamp the VERSION file so two
 # peers can prove they are the same build; everything else stamps "dev".
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" _GAME_VER_RAW)
@@ -35,6 +42,21 @@ endif()
 set(SNESRECOMP_ENABLE_MODS ON CACHE BOOL
     "Mod package loader + trusted plugins (required for every title)" FORCE)
 include(${SNESRECOMP_ROOT}/runner/runner.cmake)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    # Replace the framework's desktop OpenGL presenter wiring: hd_gpu with
+    # SNESRECOMP_HD_GPU=OFF compiles only its portable stubs (no
+    # find_package(OpenGL)), and ios_present_stub.c satisfies the host's
+    # OpenGL hook symbols inertly. The host presents via SDL (Metal).
+    function(snesrecomp_target_opengl target)
+        include(${SNESRECOMP_ROOT}/runner/hd_gpu.cmake)
+        snesrecomp_target_hd_gpu(${target} EXTERNAL_GL_LOADER)
+        target_sources(${target} PRIVATE
+            ${CMAKE_SOURCE_DIR}/ios/ios_present_stub.c)
+        target_include_directories(${target} PRIVATE
+            ${SNESRECOMP_ROOT}/runner/src/desktop)
+    endfunction()
+endif()
 
 add_executable(KillerInstinctSNESRecomp
     ${SNESRECOMP_RUNNER_SOURCES}
@@ -92,7 +114,7 @@ target_compile_definitions(KillerInstinctSNESRecomp PRIVATE
     SNES_GAME_TITLE="Killer Instinct"
 )
 snesrecomp_target_sdl(KillerInstinctSNESRecomp)
-if(APPLE)
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
   # iOS haptics bridge (no-op symbols elsewhere via weak KiHaptic).
   target_sources(KillerInstinctSNESRecomp PRIVATE ios/KIHaptics.m)
   target_link_libraries(KillerInstinctSNESRecomp PRIVATE "-framework UIKit")
@@ -110,6 +132,12 @@ snesrecomp_target_desktop_host(KillerInstinctSNESRecomp)
 # opens on that dump rather than asking for one.
 snesrecomp_target_rom_cache(KillerInstinctSNESRecomp)
 
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    # The recomp-ui launcher is a desktop OpenGL/ImGui surface and the
+    # codegen host needs it; neither exists on iOS. The host falls back
+    # to its console ROM resolver (beside-exe / rom.cfg / picker).
+    message(STATUS "KillerInstinctSNESRecomp: iOS build, desktop launcher skipped")
+else()
 # Shared Dear ImGui pre-boot launcher (ROM picker, verification, display /
 # audio / input settings). Self-contained: it brings its own ImGui, GL link and
 # staged assets, and defines RECOMP_LAUNCHER so src/main.c compiles its GUI path.
@@ -137,6 +165,8 @@ target_sources(KillerInstinctSNESRecomp PRIVATE
 target_include_directories(KillerInstinctSNESRecomp PRIVATE
     ${SNESRECOMP_ROOT}/host
     ${RECOMP_UI_ROOT}/src)
+
+endif()
 
 # Netplay is not built into this target.
 # No multitap: two seats, one controller per port.
