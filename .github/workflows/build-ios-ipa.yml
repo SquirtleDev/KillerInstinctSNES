@@ -33,11 +33,43 @@ jobs:
           # Payload/<name>.app from the raw binary + ios/Info.plist shipped
           # a bundle whose Info.plist lacked CFBundleExecutable, so
           # LiveContainer tried to map "...app/(null)".
-          APP=$(find build-ios -name 'KillerInstinctSNESRecomp.app' -type d | head -1)
+          APP=$(find build-ios -path '*Release-iphoneos*' -name '*.app' -type d | head -1)
+          test -n "$APP" || APP=$(find build-ios -name '*.app' -type d | head -1)
           test -n "$APP"
+          echo "app bundle: $APP"
           rm -rf Payload && mkdir Payload
-          cp -R "$APP" Payload/
+          cp -R "$APP" Payload/KillerInstinctSNESRecomp.app
           BUNDLE=Payload/KillerInstinctSNESRecomp.app
+          # Xcode may generate its own Info.plist (GENERATE_INFOPLIST_FILE)
+          # instead of using ios/Info.plist, dropping CFBundleExecutable.
+          # Inject the essential keys regardless, then assert.
+          python3 - "$BUNDLE/Info.plist" <<'PYEOF'
+          import plistlib, sys
+          path = sys.argv[1]
+          try:
+              with open(path, 'rb') as f: info = plistlib.load(f)
+          except Exception:
+              info = {}
+          info.update({
+              'CFBundleExecutable': 'KillerInstinctSNESRecomp',
+              'CFBundleName': 'KillerInstinctSNESRecomp',
+              'CFBundleDisplayName': 'Killer Instinct',
+              'CFBundleIdentifier': 'com.squirtledev.killerinstinctsnesrecomp',
+              'CFBundlePackageType': 'APPL',
+              'CFBundleInfoDictionaryVersion': '6.0',
+              'CFBundleShortVersionString': info.get('CFBundleShortVersionString', '0.1.0'),
+              'CFBundleVersion': info.get('CFBundleVersion', '1'),
+              'LSRequiresIPhoneOS': True,
+              'UIRequiresFullScreen': True,
+              'UISupportedInterfaceOrientations': [
+                  'UIInterfaceOrientationLandscapeLeft',
+                  'UIInterfaceOrientationLandscapeRight'],
+              'UIFileSharingEnabled': True,
+              'LSSupportsOpeningDocumentsInPlace': True,
+          })
+          with open(path, 'wb') as f: plistlib.dump(info, f)
+          print('Info.plist keys:', sorted(info))
+          PYEOF
           EXEC=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$BUNDLE/Info.plist")
           echo "CFBundleExecutable=$EXEC"
           test -n "$EXEC"
