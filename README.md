@@ -164,7 +164,7 @@ wrong.
 ## How it runs: interpreter build
 
 `src/gen/` (the recompiled C) is derived from the player's ROM, so it is
-never committed and CI never sees a ROM. The shipped IPA is built with
+never committed and the release build never sees a ROM. The shipped IPA is built with
 `-DKI_INTERPRETER_ONLY=ON`: empty AOT dispatch tables and no setup-host
 gate, so the imported ROM executes on snesrecomp's interpreter tier. That
 tier already ran **99.9869% of S-CPU cycles** in the local generated build
@@ -176,25 +176,17 @@ locally from your own ROM with `tools/regen.sh` and build with
 `KI_INTERPRETER_ONLY=OFF`. It is not required to play. Promoting more code
 to AOT through `recomp/symbols.toml` is future performance work.
 
-## Building the IPA
+## Download
 
-### GitHub Actions (the normal way)
+Grab the latest **`KillerInstinctSNES.ipa`** from the
+[Releases](https://github.com/SquirtleDev/KillerInstinctSNES/releases)
+page. Sign/install it with your own method, launch, and import your ROM
+(see [ROM import](#rom-import)).
 
-1. Open the repo's **Actions** tab.
-2. Run the **Build SNES IPA** workflow (manual trigger only).
-3. Download the **KillerInstinctSNES** artifact — it contains
-   `KillerInstinctSNES.ipa`.
-4. Sign/install with your own method, launch, and import your ROM.
+The IPA is unsigned, arm64, bundle ID `com.killerinstinct.snes`, display
+name "Killer Instinct", landscape only. No ROM is included.
 
-The workflow builds for arm64 iOS on a macOS runner, packages the whole
-Xcode-built `.app` bundle (with the app icon generated from
-`ios/make_icon.py`), asserts `CFBundleExecutable` and the executable exist
-inside the bundle, and zips it as the unsigned IPA. Bundle ID
-`com.killerinstinct.snes`, display name "Killer Instinct", landscape only.
-
-> Note: this repository uses SHA-256 Git object IDs, so the checkout step
-> sets `GIT_DEFAULT_HASH: sha256` — without it `actions/checkout` creates a
-> SHA-1 workspace and cannot fetch the branch.
+## Building locally
 
 ### Local desktop build (development)
 
@@ -221,14 +213,14 @@ for testing.
 | `src/ki_font.h` | Embedded ExtraBold letter atlas (no runtime font) |
 | `ios/` | Info.plist, ROM import UI, haptics bridge, icon generator, present/platform stubs |
 | `recomp/` | Analysis input: `bank*.cfg`, `symbols.toml`, `funcs.h` |
-| `rom_identity.txt` | ROM digests read by build, regen and CI |
+| `rom_identity.txt` | ROM digests read by build and regen |
 | `scripts/fetch-deps.sh` | Clones pinned snesrecomp + recomp-ui (see `framework_pins.txt`) |
 | `tools/regen.sh` | ROM → generated C pipeline (local only) |
 | `src/gen/` | Generated C from your ROM. Never committed |
 
 ## Known limits
 
-- **Interpreter-only in CI.** The IPA runs the interpreter tier; AOT
+- **Interpreter-only release build.** The IPA runs the interpreter tier; AOT
   coverage is currently tiny (4 roots). It holds full speed, but a private
   AOT build is the faster path and more promotion is future work.
 - **No save data.** The original cartridge has no SRAM and the arcade
