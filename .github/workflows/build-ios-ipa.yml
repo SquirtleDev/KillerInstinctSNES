@@ -5,6 +5,8 @@ name: Build SNES IPA
 # runs on the interpreter tier. Sign with your own method.
 on:
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   ipa:
     runs-on: macos-26
@@ -93,3 +95,15 @@ jobs:
         with:
           name: KillerInstinctSNES
           path: KillerInstinctSNES.ipa
+      - name: Publish IPA to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Killer Instinct SNES — build ${{ github.run_number }}
+          body: |
+            Unsigned `KillerInstinctSNES.ipa` (bundle ID `com.killerinstinct.snes`).
+            Sign/install with your own method, launch, and import your own
+            Killer Instinct USA v1.1 ROM (.sfc/.smc) on first launch.
+            No ROM is included.
+          files: KillerInstinctSNES.ipa
+          fail_on_unmatched_files: true
