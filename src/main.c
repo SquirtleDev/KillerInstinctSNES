@@ -50,7 +50,7 @@
 static const char kKiConfig[] =
   "[General]\nAutosave = 0\nDisableFrameDelay = 0\n"
   "[Graphics]\nWindowSize = Auto\nFullscreen = 0\nWindowScale = 3\n"
-  "NewRenderer = 1\nIgnoreAspectRatio = 0\nNoSpriteLimits = 1\n"
+  "NewRenderer = 1\nIgnoreAspectRatio = 0\nIntegerScaling = 0\nNoSpriteLimits = 1\n"
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
 #if TARGET_OS_IPHONE

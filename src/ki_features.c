@@ -29,7 +29,7 @@ static SDL_Window *g_window;
 static int g_mode, g_touch_seat;
 static uint16_t g_touch_bits[2];
 static struct { int64_t id; uint16_t bit; int seat; } g_pointers[16];
-static struct { int crt,hitboxes,dummy,infinite_health,button_haptics,hit_haptics,style,opacity,pad; } g_set={0,0,0,0,1,1,STYLE_WHITE,100,PAD_US};
+static struct { int crt,hitboxes,dummy,infinite_health,button_haptics,hit_haptics,style,opacity,pad,swipe; } g_set={0,0,0,0,1,1,STYLE_WHITE,100,PAD_US,1}; /* swipe between buttons ON by default */
 static int g_pos[NGROUPS][2]; /* per-group x/y offsets, clamped to sidebar */
 static struct { int64_t id; int group,dx,dy; } g_drag={-2,-1,0,0};
 static int64_t g_slider_id=-2;
@@ -37,6 +37,8 @@ static int g_cheat_on[24];
 static struct { uint16_t mask; int frames; } g_macro[24];
 static int g_macro_len,g_macro_pos,g_macro_left, g_stage_index;
 static uint32_t g_prev_inputs;
+static int g_flash_action,g_flash_frames; /* func-button press animation */
+static int g_flash_menu_mode=-1,g_flash_menu_idx=-1,g_flash_menu_frames;
 static uint8_t g_prev_health[2]={0xff,0xff};
 
 __attribute__((weak)) void KiHaptic(int strength){(void)strength;}
@@ -57,8 +59,8 @@ static const char *settings_path(void){
   return path;
 }
 static void save_settings(void){ FILE *f=fopen(settings_path(),"w"); if(!f)return;
-  fprintf(f,"crt=%d\nhitboxes=%d\ndummy=%d\ninfinite_health=%d\nbutton_haptics=%d\nhit_haptics=%d\nsidebar_style=%d\nbutton_opacity=%d\npad_style=%d\ntouch_seat=%d\n",
-    g_set.crt,g_set.hitboxes,g_set.dummy,g_set.infinite_health,g_set.button_haptics,g_set.hit_haptics,g_set.style,g_set.opacity,g_set.pad,g_touch_seat);
+  fprintf(f,"crt=%d\nhitboxes=%d\ndummy=%d\ninfinite_health=%d\nbutton_haptics=%d\nhit_haptics=%d\nsidebar_style=%d\nbutton_opacity=%d\npad_style=%d\nswipe=%d\ntouch_seat=%d\n",
+    g_set.crt,g_set.hitboxes,g_set.dummy,g_set.infinite_health,g_set.button_haptics,g_set.hit_haptics,g_set.style,g_set.opacity,g_set.pad,g_set.swipe,g_touch_seat);
   for(int i=0;i<NGROUPS;i++)fprintf(f,"pos%d_x=%d\npos%d_y=%d\n",i,g_pos[i][0],i,g_pos[i][1]);
   fclose(f); }
 static void env_overrides(void){
@@ -67,6 +69,7 @@ static void env_overrides(void){
   if(m&&!strcmp(m,"settings"))g_mode=MODE_SETTINGS;
   if(m&&!strcmp(m,"edit"))g_mode=MODE_EDIT;
   if(getenv("KI_CRT"))g_set.crt=1;
+  if(getenv("KI_SWIPE_OFF"))g_set.swipe=0;
   if(getenv("KI_HITBOXES"))g_set.hitboxes=1;
   const char *st=getenv("KI_STYLE");
   if(st){ if(!strcmp(st,"dark"))g_set.style=STYLE_DARK;
@@ -94,6 +97,7 @@ void KiFeaturesInit(void){
       else if(!strcmp(line,"sidebar_style"))g_set.style=v<0?0:(v>2?2:v);
       else if(!strcmp(line,"button_opacity"))g_set.opacity=v<20?20:(v>100?100:v);
       else if(!strcmp(line,"pad_style"))g_set.pad=v?PAD_PAL:PAD_US;
+      else if(!strcmp(line,"swipe"))g_set.swipe=v?1:0;
       else if(!strcmp(line,"touch_seat"))g_touch_seat=v?1:0;
       else if(!strncmp(line,"pos",3)){ int gi=line[3]-'0';
         if(gi>=0&&gi<NGROUPS){ if(line[4]=='_'&&line[5]=='x')g_pos[gi][0]=v;
@@ -118,30 +122,9 @@ void KiAttachWindow(SDL_Window *w){g_window=w;}
 int KiWindowBaseWidth(int frame_w){(void)frame_w;return KiSidebarEnabled()?FW:320;}
 int KiWindowBaseHeight(void){return KiSidebarEnabled()?FH:240;}
 
-/* ---- tiny 3x5 font, sidebar only ---- */
-static const char *glyph(char c){
-  switch(toupper((unsigned char)c)){
-  case 'A':return "010101111101101";case 'B':return "110101110101110";
-  case 'C':return "011100100100011";case 'D':return "110101101101110";
-  case 'E':return "111100110100111";case 'F':return "111100110100100";
-  case 'G':return "011100101101011";case 'H':return "101101111101101";
-  case 'I':return "111010010010111";case 'J':return "001001001101010";
-  case 'K':return "101101110101101";case 'L':return "100100100100111";
-  case 'M':return "101111111101101";case 'N':return "101111111111101";
-  case 'O':return "010101101101010";case 'P':return "110101110100100";
-  case 'Q':return "010101101110011";case 'R':return "110101110101101";
-  case 'S':return "011100010001110";case 'T':return "111010010010010";
-  case 'U':return "101101101101111";case 'V':return "101101101101010";
-  case 'W':return "101101111111101";case 'X':return "101101010101101";
-  case 'Y':return "101101010010010";case 'Z':return "111001010100111";
-  case '0':return "111101101101111";case '1':return "010110010010111";
-  case '2':return "110001010100111";case '3':return "110001010001110";
-  case '4':return "101101111001001";case '5':return "111100110001110";
-  case '6':return "011100110101010";case '7':return "111001010010010";
-  case '8':return "010101010101010";case '9':return "010101011001110";
-  case '/':return "001001010100100";case '+':return "000010111010000";
-  case '-':return "000000111000000";case ':':return "000010000010000";
-  case '.':return "000000000000010";default:return "000000000000000";}}
+/* Button lettering: Noto Sans Display ExtraBold (user-picked font 4),
+ * embedded alpha atlas, no runtime font dependency. */
+#include "ki_font.h"
 
 /* ---- Smooth vector canvas ----
  * Logical layout stays 486x224 (94 + 299 center + 93), but shapes are
@@ -250,29 +233,63 @@ static void stroke_segment(double x1,double y1,double x2,double y2,double width,
     blend_px(i,j,c,coverage(sdf_segment(px,py,x1,y1,x2,y2)-r));
   }
 }
-static double text_w(const char *s,double scale){return strlen(s)*4*scale-scale;}
-/* Smooth stroke lettering: round-capped strokes through the glyph grid,
- * anti-aliased at present scale instead of blocky bitmap pixels. */
-static void text(double x,double y,const char *s,double scale,uint32_t c){
-  double w=0.72*scale;
-  for(;*s;s++,x+=4*scale){ const char *g=glyph(*s);
-    for(int j=0;j<5;j++)for(int i=0;i<3;i++){
-      if(g[j*3+i]!='1')continue;
-      double cx=x+(i+0.5)*scale, cy=y+(j+0.5)*scale;
-      int linked=0;
-      const int nb[4][2]={{1,0},{0,1},{1,1},{-1,1}};
-      for(int k=0;k<4;k++){ int ni=i+nb[k][0], nj=j+nb[k][1];
-        if(ni<0||ni>2||nj>4||g[nj*3+ni]!='1')continue;
-        if(k>=2){ /* diagonal only when it is the glyph's actual stroke */
-          int side1=g[j*3+ni]=='1', side2=g[nj*3+i]=='1';
-          if(side1&&side2)continue; }
-        stroke_segment(cx,cy,x+(ni+0.5)*scale,y+(nj+0.5)*scale,w,c);
-        linked=1; }
-      if(!linked)stroke_segment(cx,cy,cx,cy,w,c);
-    } }
+static const KiGlyph *ki_glyph(char c){
+  c=(char)toupper((unsigned char)c);
+  for(size_t i=0;i<sizeof kKiGlyphs/sizeof kKiGlyphs[0];i++)
+    if(kKiGlyphs[i].c==c)return &kKiGlyphs[i];
+  return &kKiGlyphs[36]; /* space */
 }
-static void text_c(double cx,double y,const char *s,double scale,uint32_t c){
-  text(cx-text_w(s,scale)/2.0,y,s,scale,c); }
+/* scale: legacy unit where cap height = 5*scale design units. */
+static double text_em(double scale){return 5.0*scale*KI_FONT_EM/KI_FONT_CAP;}
+static double text_w(const char *s,double scale){
+  double em=text_em(scale),w=0;
+  for(;*s;s++)w+=ki_glyph(*s)->adv/4.0/KI_FONT_EM*em;
+  return w;
+}
+static double glyph_alpha(const KiGlyph *g,double u,double v){
+  /* bilinear sample of the 4-bit packed alpha, u/v in glyph pixels */
+  if(u<-0.5||v<-0.5||u>g->w-0.5||v>g->h-0.5)return 0;
+  double x0=floor(u),y0=floor(v),fx=u-x0,fy=v-y0,sum=0;
+  for(int j=0;j<2;j++)for(int i=0;i<2;i++){
+    int gx=(int)x0+i,gy=(int)y0+j;
+    if(gx<0||gy<0||gx>=g->w||gy>=g->h)continue;
+    int idx=gy*g->w+gx;
+    unsigned char byte=kKiFontData[g->off+idx/2];
+    double a=((idx&1)?(byte&15):(byte>>4))/15.0;
+    sum+=a*(i?fx:1-fx)*(j?fy:1-fy);
+  }
+  return sum;
+}
+/* Draw with pen at (x, baseline). Real ExtraBold letterforms, smooth at
+ * present scale, exactly centered by text_c/text_cc via true advances. */
+static void text(double x,double baseline,const char *s,double scale,uint32_t c){
+  double em=text_em(scale),k=em/KI_FONT_EM; /* design units per atlas px */
+  for(;*s;s++){
+    const KiGlyph *g=ki_glyph(*s);
+    if(g->w&&g->h){
+      double gx=x+g->bx*k, gy=baseline-g->by*k;
+      int bx0,by0,bx1,by1; bbox(gx,gy,g->w*k,g->h*k,&bx0,&by0,&bx1,&by1);
+      for(int j=by0;j<by1;j++)for(int i=bx0;i<bx1;i++){
+        double px=design_x(i),py=(j+0.5)/CV.s;
+        double a=glyph_alpha(g,(px-gx)/k-0.5,(py-gy)/k-0.5);
+        if(a>0)blend_px(i,j,c,a);
+      }
+    }
+    x+=g->adv/4.0*k;
+  }
+}
+static void text_c(double cx,double baseline,const char *s,double scale,uint32_t c){
+  text(cx-text_w(s,scale)/2.0,baseline,s,scale,c); }
+/* Centered on both axes: cap-height center sits exactly on cy. */
+static void text_cc(double cx,double cy,const char *s,double scale,uint32_t c){
+  text_c(cx,cy+2.5*scale,s,scale,c); }
+/* Centered, shrinking only if the label would overflow max_w. */
+static void text_cc_fit(double cx,double cy,const char *s,double scale,
+                        double max_w,uint32_t c){
+  double w=text_w(s,scale);
+  if(w>max_w)scale*=max_w/w;
+  text_cc(cx,cy,s,scale,c);
+}
 
 typedef struct{int x,y,w,h;uint16_t bit;const char *label;int action;} Btn;
 /* action: 1 cheats 2 settings 3 close 4 seat toggle */
@@ -318,16 +335,21 @@ static const char *kCheats[]={
  "MID AIR","MAX JUMP P1","MAX JUMP P2"};
 #define NCHEATS 18
 static const char *kSettings[]={"CRT FILTER","HITBOXES","DUMMY P2","INF HEALTH",
- "BTN HAPTIC","HIT HAPTIC","SIDEBAR","PAD STYLE","OPACITY","EDIT LAYOUT","TOUCH P1/P2","LOCAL 2P ON"};
-#define NSETTINGS 12
+ "BTN HAPTIC","HIT HAPTIC","SIDEBAR","PAD STYLE","OPACITY","SWIPE BTNS",
+ "EDIT LAYOUT","TOUCH P1/P2","LOCAL 2P ON"};
+#define NSETTINGS 13
 #define SET_SIDEBAR 6
 #define SET_PAD 7
 #define SET_OPACITY 8
-#define SET_EDIT 9
+#define SET_SWIPE 9
+#define SET_EDIT 10
+#define SET_SEAT 11
+#define SET_LOCAL2P 12
 static int *setting_ptr(int i){
   switch(i){case 0:return &g_set.crt;case 1:return &g_set.hitboxes;
   case 2:return &g_set.dummy;case 3:return &g_set.infinite_health;
   case 4:return &g_set.button_haptics;case 5:return &g_set.hit_haptics;
+  case SET_SWIPE:return &g_set.swipe;
   default:return NULL;}}
 static void macro_set(const uint16_t *masks,const int *frames,int n){
   g_macro_len=n>24?24:n;g_macro_pos=0;g_macro_left=0;
@@ -363,7 +385,7 @@ static void menu_press(int mode,int idx){
     else if(idx==SET_SIDEBAR)g_set.style=(g_set.style+1)%3; /* White>Dark>None */
     else if(idx==SET_PAD)g_set.pad=!g_set.pad;
     else if(idx==SET_EDIT){g_mode=MODE_EDIT;return;}
-    else if(idx==10)g_touch_seat=!g_touch_seat;
+    else if(idx==SET_SEAT)g_touch_seat=!g_touch_seat;
     /* SET_OPACITY handled by slider drag in press_at/motion */
     /* LOCAL 2P ON is informational: both seats are always live
      * (controllers/keyboard/touch-seat), nothing to toggle. */
@@ -377,7 +399,7 @@ static int menu_item_at(int x,int y,int count){
   int half=(count+1)/2;
   for(int i=0;i<count;i++){
     int rx=i<half?4:RX+4, ry=30+(i%half)*20;
-    if(in_rect(x,y,rx,ry,85,17))return i;
+    if(in_rect(x,y,rx+2,ry-1,81,19))return i;
   } return -1;
 }
 static int group_at(int x,int y){
@@ -389,14 +411,50 @@ static int group_at(int x,int y){
 static void opacity_from_x(int x){
   /* slider track inside the OPACITY settings item (right sidebar) */
   int half=(NSETTINGS+1)/2, i=SET_OPACITY;
-  int rx=(i<half?4:RX+4)+8, rw=69;
+  int rx=(i<half?4:RX+4)+8, rw=61;
   double t=(double)(x-rx)/rw; if(t<0)t=0; if(t>1)t=1;
   g_set.opacity=20+(int)lround(t*80);
 }
+static void recompute_bits(void){
+  g_touch_bits[0]=g_touch_bits[1]=0;
+  for(int j=0;j<16;j++)if(g_pointers[j].id!=-2)
+    g_touch_bits[g_pointers[j].seat]|=g_pointers[j].bit;
+}
+/* Shared hit test for press + swipe. Returns 1 and sets *mask for a game
+ * button, or *action for CHEAT/SET/seat. Nearest-center wins where hit
+ * areas overlap (face diamond, D-pad arms) instead of first-in-list. */
+static int control_at(int x,int y,uint16_t *mask,int *action){
+  *mask=0;*action=0;
+  if(x>=CX&&x<RX)return 0;
+  for(size_t i=0;i<sizeof kBtns/sizeof kBtns[0];i++){Btn b=adj_btn(&kBtns[i]);
+    if(b.bit&(B_UP|B_DOWN|B_LEFT|B_RIGHT))continue; /* dpad handled below */
+    int pad=(b.bit==B_SELECT||b.bit==B_START)?5:2;
+    if(in_rect(x,y,b.x-pad,b.y-pad,b.w+2*pad,b.h+2*pad)){
+      if(b.action)*action=b.action; else *mask=b.bit;
+      return 1;
+    }
+  }
+  clamp_pos(G_FACE);
+  int best=-1; long bestd=19L*19L;
+  for(size_t i=0;i<4;i++){long dx=x-(kFace[i].x+g_pos[G_FACE][0]),
+      dy=y-(kFace[i].y+g_pos[G_FACE][1]),d=dx*dx+dy*dy;
+    if(d<bestd){bestd=d;best=(int)i;}}
+  if(best>=0){*mask=kFace[best].bit;return 1;}
+  clamp_pos(G_DPAD);
+  int dx=x-(46+g_pos[G_DPAD][0]), dy=y-(107+g_pos[G_DPAD][1]);
+  if(dx>=-34&&dx<=34&&dy>=-34&&dy<=34){
+    uint16_t m=0;
+    if(dy<-8)m|=B_UP; else if(dy>8)m|=B_DOWN;
+    if(dx<-8)m|=B_LEFT; else if(dx>8)m|=B_RIGHT;
+    if(m&&((dx>=-13&&dx<=13)||(dy>=-13&&dy<=13)||
+           (dx*dx+dy*dy<=34*34))){*mask=m;return 1;}
+  }
+  return 0;
+}
 static void press_at(int64_t id,int x,int y){
   if(x>=CX&&x<RX)return; /* gameplay: never a control */
+  for(int j=0;j<16;j++)if(g_pointers[j].id==id)return; /* duplicate event */
   if(g_mode==MODE_EDIT){
-    /* DONE (left) / RESET (right) fixed at top of each sidebar */
     if(in_rect(x,y,4,2,85,24)){g_mode=MODE_SETTINGS;save_settings();return;}
     if(in_rect(x,y,397,2,85,24)){memset(g_pos,0,sizeof g_pos);save_settings();
       if(g_set.button_haptics)KiHaptic(1);return;}
@@ -407,50 +465,76 @@ static void press_at(int64_t id,int x,int y){
     return;
   }
   if(g_mode!=MODE_CONTROLS){
-    if(in_rect(x,y,4,2,85,24)||in_rect(x,y,397,2,85,24)){g_mode=MODE_CONTROLS;return;} /* BACK / Cancel */
+    /* BACK hit area matches the drawn button on each sidebar. Tapping it
+     * closes to controls only; the CHEAT/SET button underneath must not
+     * re-fire from the same tap (synthetic mouse events are filtered in
+     * KiHandleEvent, which was the double-fire root cause). */
+    if(in_rect(x,y,4,2,85,24)||in_rect(x,y,397,2,85,24)){
+      g_mode=MODE_CONTROLS;
+      if(g_set.button_haptics)KiHaptic(1);
+      return;}
     int idx=menu_item_at(x,y,g_mode==MODE_CHEATS?NCHEATS:NSETTINGS);
     if(g_mode==MODE_SETTINGS&&idx==SET_OPACITY){
       g_slider_id=id;opacity_from_x(x);save_settings();return;}
-    if(idx>=0)menu_press(g_mode,idx);
+    if(idx>=0){g_flash_menu_mode=g_mode;g_flash_menu_idx=idx;
+      g_flash_menu_frames=8;menu_press(g_mode,idx);}
     return;
   }
-  for(size_t i=0;i<sizeof kBtns/sizeof kBtns[0];i++){Btn b=adj_btn(&kBtns[i]);
-    if(!in_rect(x,y,b.x,b.y,b.w,b.h))continue;
-    if(b.action==1){g_mode=MODE_CHEATS;return;}
-    if(b.action==2){g_mode=MODE_SETTINGS;return;}
-    if(b.action==4){g_touch_seat=!g_touch_seat;save_settings();
-      if(g_set.button_haptics)KiHaptic(1);return;}
-    for(int j=0;j<16;j++)if(g_pointers[j].id==-2){
-      g_pointers[j].id=id;g_pointers[j].bit=b.bit;g_pointers[j].seat=g_touch_seat;break;}
-    g_touch_bits[g_touch_seat]|=b.bit;
-    if(g_set.button_haptics)KiHaptic(1);
-    return;
-  }
-  clamp_pos(G_FACE);
-  for(size_t i=0;i<4;i++){int dx=x-(kFace[i].x+g_pos[G_FACE][0]),
-      dy=y-(kFace[i].y+g_pos[G_FACE][1]);
-    if(dx*dx+dy*dy<=20*20){
-      for(int j=0;j<16;j++)if(g_pointers[j].id==-2){
-        g_pointers[j].id=id;g_pointers[j].bit=kFace[i].bit;g_pointers[j].seat=g_touch_seat;break;}
-      g_touch_bits[g_touch_seat]|=kFace[i].bit;
-      if(g_set.button_haptics)KiHaptic(1);
-      return;}}
+  uint16_t mask;int action;
+  if(!control_at(x,y,&mask,&action))return;
+  if(action==1){g_flash_action=1;g_flash_frames=8;g_mode=MODE_CHEATS;
+    if(g_set.button_haptics)KiHaptic(1);return;}
+  if(action==2){g_flash_action=2;g_flash_frames=8;g_mode=MODE_SETTINGS;
+    if(g_set.button_haptics)KiHaptic(1);return;}
+  if(action==4){g_flash_action=4;g_flash_frames=8;
+    g_touch_seat=!g_touch_seat;save_settings();
+    if(g_set.button_haptics)KiHaptic(1);return;}
+  for(int j=0;j<16;j++)if(g_pointers[j].id==-2){
+    g_pointers[j].id=id;g_pointers[j].bit=mask;
+    g_pointers[j].seat=g_touch_seat;break;}
+  recompute_bits();
+  if(g_set.button_haptics)KiHaptic(1);
 }
 static void motion_at(int64_t id,int x,int y){
   if(g_slider_id==id&&g_mode==MODE_SETTINGS){opacity_from_x(x);return;}
-  if(g_drag.id!=id||g_mode!=MODE_EDIT)return;
-  int g=g_drag.group;
-  g_pos[g][0]=x-g_drag.dx; g_pos[g][1]=y-g_drag.dy; clamp_pos(g);
+  if(g_mode==MODE_EDIT){
+    if(g_drag.id!=id)return;
+    int g=g_drag.group;
+    g_pos[g][0]=x-g_drag.dx; g_pos[g][1]=y-g_drag.dy; clamp_pos(g);
+    return;
+  }
+  if(g_mode!=MODE_CONTROLS||!g_set.swipe)return; /* swipe setting, default on */
+  for(int j=0;j<16;j++)if(g_pointers[j].id==id){
+    uint16_t mask;int action;
+    if(control_at(x,y,&mask,&action)&&mask&&mask!=g_pointers[j].bit){
+      g_pointers[j].bit=mask;recompute_bits();
+      if(g_set.button_haptics)KiHaptic(1);
+    }
+    return;
+  }
 }
 static void release_id(int64_t id){
   if(g_drag.id==id){g_drag.id=-2;g_drag.group=-1;save_settings();}
   if(g_slider_id==id){g_slider_id=-2;save_settings();}
-  for(int j=0;j<16;j++)if(g_pointers[j].id==id){
-    g_touch_bits[g_pointers[j].seat]&=~g_pointers[j].bit;g_pointers[j].id=-2;}
+  for(int j=0;j<16;j++)if(g_pointers[j].id==id)g_pointers[j].id=-2;
+  recompute_bits();
 }
 static void to_frame(double nx,double ny,int *x,int *y){
-  int ww=FW,wh=FH; if(g_window)SDL_GetWindowSize(g_window,&ww,&wh);
+  /* tfinger coords are normalized to the window; the present surface
+   * fills the whole drawable (KiComputeViewport), so window aspect is
+   * the only transform. Use pixel size when available (same aspect,
+   * immune to point/pixel confusion), clamp to the window. */
+  int ww=FW,wh=FH;
+  if(g_window){
+#if SNESRECOMP_SDL3
+    if(!SDL_GetWindowSizeInPixels(g_window,&ww,&wh)||ww<=0||wh<=0)
+      SDL_GetWindowSize(g_window,&ww,&wh);
+#else
+    SDL_GetWindowSize(g_window,&ww,&wh);
+#endif
+  }
   if(ww<=0||wh<=0){ww=FW;wh=FH;}
+  if(nx<0)nx=0; if(nx>1)nx=1; if(ny<0)ny=0; if(ny>1)ny=1;
   double lw=(double)FH*ww/wh, lcx,lrx,loff,lscale,roff,rscale;
   layout_for(lw,&lcx,&lrx,&loff,&lscale,&roff,&rscale);
   double ax=nx*lw;
@@ -466,19 +550,33 @@ int KiHandleEvent(const SDL_Event *e){
   case SDL_FINGERUP: release_id((int64_t)e->tfinger.fingerID+1000); return 1;
   case SDL_FINGERMOTION: to_frame(e->tfinger.x,e->tfinger.y,&x,&y);
     motion_at((int64_t)e->tfinger.fingerID+1000,x,y); return 1;
-  case SDL_MOUSEBUTTONDOWN: if(e->button.button==SDL_BUTTON_LEFT){
+  /* SDL synthesizes mouse events from touch by default. Handling both
+   * double-fired every tap: SET opened then the synthetic click hit
+   * BACK and closed it, BACK reopened CHEAT/SET underneath, menu
+   * toggles flipped twice. Real mouse only below. */
+  case SDL_MOUSEBUTTONDOWN:
+    if(e->button.which==SDL_TOUCH_MOUSEID)return 1;
+    if(e->button.button==SDL_BUTTON_LEFT){
       int ww=FW,wh=FH; if(g_window)SDL_GetWindowSize(g_window,&ww,&wh);
+      if(ww<=0||wh<=0){ww=FW;wh=FH;}
       to_frame((double)e->button.x/ww,(double)e->button.y/wh,&x,&y);
       if(x<CX||x>=RX){press_at(-1,x,y);return 1;} } return 0;
-  case SDL_MOUSEBUTTONUP: release_id(-1); return 0;
-  case SDL_MOUSEMOTION: if(e->motion.state&SDL_BUTTON_LMASK){
+  case SDL_MOUSEBUTTONUP:
+    if(e->button.which==SDL_TOUCH_MOUSEID)return 1;
+    release_id(-1); return 0;
+  case SDL_MOUSEMOTION:
+    if(e->motion.which==SDL_TOUCH_MOUSEID)return 1;
+    if(e->motion.state&SDL_BUTTON_LMASK){
       int ww=FW,wh=FH; if(g_window)SDL_GetWindowSize(g_window,&ww,&wh);
+      if(ww<=0||wh<=0){ww=FW;wh=FH;}
       to_frame((double)e->motion.x/ww,(double)e->motion.y/wh,&x,&y);
       motion_at(-1,x,y); return 1; } return 0;
   default: return 0;
   }
 }
 bool KiFrameBegin(uint32_t *inputs){
+  if(g_flash_frames>0)g_flash_frames--;
+  if(g_flash_menu_frames>0)g_flash_menu_frames--;
   if(!KiSidebarEnabled())return true;
   uint32_t in=*inputs;
   in|=(uint32_t)g_touch_bits[0]|((uint32_t)g_touch_bits[1]<<12);
@@ -558,17 +656,21 @@ static void shell_actual(double x0,double x1){
 static void shells(void){ if(g_set.style==STYLE_NONE)return; /* black bars, buttons only */
   shell_actual(0,CV.lcx); shell_actual(CV.lrx,CV.lw); }
 static void func_button(const Btn *b,const char *label){
-  fill_rrect(b->x+5,b->y+1,b->w-10,b->h-2,7,0xff55555f,0xff2b2b32,0,1);
-  text_c(b->x+b->w/2.0,b->y+b->h/2.0-2.5,label,1,0xffececf0);
+  int pressed=g_flash_frames>0&&g_flash_action==b->action;
+  double y=b->y+1+(pressed?1.5:0);
+  fill_rrect(b->x+5,y,b->w-10,b->h-2,7,
+             pressed?0xff8657c2:0xff55555f,pressed?0xff4e2b7e:0xff2b2b32,
+             pressed,!pressed);
+  text_cc_fit(b->x+b->w/2.0,y+(b->h-2)/2.0,label,1.5,b->w-16,0xffffffff);
 }
 static void shoulder(const Btn *b,int held){
-  double y=b->y+(held?1:0);
+  double y=b->y+(held?2:0);
   uint32_t stop=darkish()?(held?0xff3a3a42:0xff55555f):(held?0xffa8a8af:0xffd2d2d7);
   uint32_t sbot=darkish()?(held?0xff26262d:0xff38383f):(held?0xff82828a:0xffa2a2a9);
-  fill_rrect(b->x+2,y,b->w-4,b->h-2,7,stop,sbot,held,1);
+  fill_rrect(b->x+2,y,b->w-4,b->h-2,7,stop,sbot,held,!held);
   stroke_segment(b->x+9,y+b->h-5,b->x+b->w-9,y+b->h-5,1,
                  darkish()?0xff1d1d23:0xff7c7c84);
-  text_c(b->x+b->w/2.0,y+b->h/2.0-5,b->label,2,label_col());
+  text_cc(b->x+b->w/2.0,y+(b->h-2)/2.0,b->label,2,label_col());
 }
 static double sdf_cross(double px,double py,double cx,double cy,double hw,double ext,double r){
   double v=sdf_rrect(px,py,cx-hw,cy-ext,2*hw,2*ext,r);
@@ -608,44 +710,50 @@ static void dpad(void){
     blend_px(i,j,c,a);
   }
   } /* end dish (skipped in None style: floating cross only) */
-  /* soft shadow, then smooth beveled charcoal cross with rounded tips */
+  /* Tilt, don't highlight: the whole cross pivots toward the pressed
+   * direction — pressed arm sinks into the dish (darker, shadow closes
+   * on that side), opposite arm lifts (lighter, shadow opens). */
+  uint16_t bits=g_touch_bits[g_touch_seat];
+  double tx=((bits&B_RIGHT)?1:0)-((bits&B_LEFT)?1:0);
+  double ty=((bits&B_DOWN)?1:0)-((bits&B_UP)?1:0);
+  double tl=sqrt(tx*tx+ty*ty); if(tl>0){tx/=tl;ty/=tl;}
+  const double kx=cx+tx*1.8, ky=cy+ty*1.8; /* pivot shift */
   for(int pass=0;pass<2;pass++){
-    double oy=pass?0:2;
-    bbox(cx-33,cy-33+oy,66,66,&x0,&y0,&x1,&y1);
+    double ox=pass?0:-tx*1.5, oy=pass?0:2-ty*1.5;
+    bbox(kx-34+ox,ky-34+oy,68,68,&x0,&y0,&x1,&y1);
     for(int j=y0;j<y1;j++)for(int i=x0;i<x1;i++){
       double px=design_x(i), py=(j+0.5)/CV.s;
-      double dist=sdf_cross(px,py-oy,cx,cy,11,31,3);
+      double dist=sdf_cross(px-ox,py-oy,kx,ky,11,31,3);
       double a=coverage(dist); if(a<=0)continue;
       if(!pass){ blend_px(i,j,0xff55555e,a*0.45); continue; }
-      uint32_t c=mixc(0xff484850,0xff222228,(int)(clamp01((py-(cy-31))/62)*255));
+      /* height shading along tilt axis: sunk side dark, lifted side light */
+      double along=((px-cx)*tx+(py-cy)*ty)/31.0; /* -1..1 toward press */
+      uint32_t c=mixc(0xff484850,0xff222228,
+                      (int)(clamp01((py-(cy-31))/62)*255));
+      if(tl>0){
+        c=mixc(c,0xff000000,(int)(clamp01(along)*95));
+        c=mixc(c,0xffffffff,(int)(clamp01(-along)*55));
+      }
       if(dist>-1.6){ /* bevel light upper-left, shade lower-right */
         double e=1e-3;
-        double gx=sdf_cross(px+e,py,cx,cy,11,31,3)-sdf_cross(px-e,py,cx,cy,11,31,3);
-        double gy=sdf_cross(px,py+e,cx,cy,11,31,3)-sdf_cross(px,py-e,cx,cy,11,31,3);
+        double gx=sdf_cross(px+e,py,kx,ky,11,31,3)-sdf_cross(px-e,py,kx,ky,11,31,3);
+        double gy=sdf_cross(px,py+e,kx,ky,11,31,3)-sdf_cross(px,py-e,kx,ky,11,31,3);
         double gl=sqrt(gx*gx+gy*gy); if(gl>0){gx/=gl;gy/=gl;}
         double light=clamp01((-gx-gy)*0.5+0.5);
         double band=clamp01(1+dist/1.6);
         c=mixc(c,0xffffffff,(int)(band*light*85));
         c=mixc(c,0xff000000,(int)(band*(1-light)*80));
       }
-      /* pressed arm sinks */
-      uint16_t bits=g_touch_bits[g_touch_seat];
-      if(((bits&B_UP)&&py<cy-10&&fabs(px-cx)<11)||
-         ((bits&B_DOWN)&&py>cy+10&&fabs(px-cx)<11)||
-         ((bits&B_LEFT)&&px<cx-10&&fabs(py-cy)<11)||
-         ((bits&B_RIGHT)&&px>cx+10&&fabs(py-cy)<11))
-        c=mixc(c,0xff000000,75);
       blend_px(i,j,c,a);
     }
   }
-  /* center pivot dimple + smooth direction grooves */
-  fill_circle(cx,cy,6,0xff2b2b33,0xff3d3d46);
-  fill_circle(cx,cy-0.7,4,0xff22222a,0xff33333c);
-  /* arrow/triangle marker on each arm, like the real pad */
-  fill_triangle(cx,cy-27,cx-5,cy-18,cx+5,cy-18,0xff17171d);
-  fill_triangle(cx,cy+27,cx-5,cy+18,cx+5,cy+18,0xff17171d);
-  fill_triangle(cx-27,cy,cx-18,cy-5,cx-18,cy+5,0xff17171d);
-  fill_triangle(cx+27,cy,cx+18,cy-5,cx+18,cy+5,0xff17171d);
+  /* pivot dimple + arrow markers ride the tilt */
+  fill_circle(kx,ky,6,0xff2b2b33,0xff3d3d46);
+  fill_circle(kx,ky-0.7,4,0xff22222a,0xff33333c);
+  fill_triangle(kx,ky-27,kx-5,ky-18,kx+5,ky-18,0xff17171d);
+  fill_triangle(kx,ky+27,kx-5,ky+18,kx+5,ky+18,0xff17171d);
+  fill_triangle(kx-27,ky,kx-18,ky-5,kx-18,ky+5,0xff17171d);
+  fill_triangle(kx+27,ky,kx+18,ky-5,kx+18,ky+5,0xff17171d);
 }
 /* Face button: concave lavender dish (X/Y), convex purple dome (A/B). */
 /* Same smooth shapes in both pad styles; only colors change.
@@ -654,7 +762,7 @@ static void dpad(void){
 static void face_button(double cx,double cy,int concave,int held,const char *label){
   fill_circle(cx,cy+2,17.5,0xff1d1d23,0xff1d1d23);
   fill_circle(cx,cy,17.5,0xff34343e,0xff23232b);
-  double by=cy+(held?1:0);
+  double by=cy+(held?2.2:0);
   int x0,y0,x1,y1; bbox(cx-16,by-16,32,32,&x0,&y0,&x1,&y1);
   for(int j=y0;j<y1;j++)for(int i=x0;i<x1;i++){
     double px=design_x(i), py=(j+0.5)/CV.s;
@@ -684,21 +792,21 @@ static void face_button(double cx,double cy,int concave,int held,const char *lab
       if(dy>9)c=mixc(c,deep,(int)(clamp01((dy-9)/6)*85));
     }
     if(rr>13.6)c=mixc(c,0xff000000,(int)(clamp01((rr-13.6)/1.4)*75));
-    if(held)c=mixc(c,0xff000000,55);
+    if(held)c=mixc(c,0xff000000,85);
     blend_px(i,j,c,a);
   }
-  text_c(cx,by-5,label,2,
+  text_cc(cx,by,label,2,
     g_set.pad==PAD_PAL?(label[0]=='B'?0xff5c3d05:0xffffffff)
                       :(concave?0xff4a3570:0xffe9defc));
 }
 /* Angled dark-rubber capsule pill (Select/Start), label above on shell. */
 static void pill(const Btn *b,int held){
   const double cx=b->x+b->w/2.0, cy=b->y+b->h/2.0+3;
-  text_c(cx,b->y-8,b->label,1,label_col());
+  text_cc(cx,b->y-4,b->label,1.2,label_col());
   int x0,y0,x1,y1; bbox(cx-29,cy-15,58,30,&x0,&y0,&x1,&y1);
   for(int j=y0;j<y1;j++)for(int i=x0;i<x1;i++){
     double px=design_x(i), py=(j+0.5)/CV.s;
-    double dx=px-cx, dy=py-cy-(held?0.7:0);
+    double dx=px-cx, dy=py-cy-(held?1.6:0);
     double u=dx*0.951-dy*0.309, v=dx*0.309+dy*0.951;
     double ex=u>14?u-14:(u<-14?u+14:0);
     double dist=sqrt(ex*ex+v*v)-6.5;
@@ -706,14 +814,14 @@ static void pill(const Btn *b,int held){
     uint32_t c=mixc(0xff52525c,0xff24242c,(int)(clamp01((v/6.5+1)/2)*255));
     if(v<-3)c=mixc(c,0xffffffff,(int)(clamp01((-v-3)/3.5)*75));
     if(v>3)c=mixc(c,0xff000000,(int)(clamp01((v-3)/3.5)*75));
-    if(held)c=mixc(c,0xff000000,55);
+    if(held)c=mixc(c,0xff000000,85);
     blend_px(i,j,c,a);
   }
 }
 static void back_button(double rx){
   /* Visible BACK / Cancel, both sidebars, closes cheats/settings. */
   fill_rrect(rx+5,4,77,20,8,0xff55555f,0xff2b2b32,0,1);
-  text_c(rx+43.5,9.7,"BACK",1.7,0xffececf0);
+  text_cc(rx+43.5,14,"BACK",1.7,0xffffffff);
 }
 static void draw_menu(int mode){
   const char **items=mode==MODE_CHEATS?kCheats:kSettings;
@@ -724,10 +832,13 @@ static void draw_menu(int mode){
   for(int i=0;i<count;i++){
     int rx=i<half?4:RX+4, ry=30+(i%half)*20;
     int on=mode==MODE_CHEATS?(i>=10&&g_cheat_on[i]):
-      (setting_ptr(i)?*setting_ptr(i):(i==10?g_touch_seat:(i==11?1:0)));
-    if(on)fill_rrect(rx+4,ry,77,17,7,0xff8657c2,0xff4e2b7e,0,1);
-    else if(darkish())fill_rrect(rx+4,ry,77,17,7,0xff55555f,0xff38383f,0,1);
-    else fill_rrect(rx+4,ry,77,17,7,0xffe2e2e6,0xffb2b2b9,0,1);
+      (setting_ptr(i)?*setting_ptr(i):(i==SET_SEAT?g_touch_seat:(i==SET_LOCAL2P?1:0)));
+    int flash=g_flash_menu_frames>0&&g_flash_menu_mode==mode&&
+              g_flash_menu_idx==i;
+    double iy=ry+(flash?1.5:0);
+    if(on)fill_rrect(rx+4,iy,77,17,7,0xff8657c2,0xff4e2b7e,flash,!flash);
+    else if(darkish())fill_rrect(rx+4,iy,77,17,7,0xff55555f,0xff38383f,flash,!flash);
+    else fill_rrect(rx+4,iy,77,17,7,0xffe2e2e6,0xffb2b2b9,flash,!flash);
     char label[32];
     if(mode==MODE_SETTINGS&&i==SET_SIDEBAR)
       snprintf(label,sizeof label,"SIDE:%s",
@@ -737,9 +848,10 @@ static void draw_menu(int mode){
     else if(mode==MODE_SETTINGS&&i==SET_OPACITY)
       snprintf(label,sizeof label,"OPACITY %d",g_set.opacity);
     else snprintf(label,sizeof label,"%s",items[i]);
-    text_c(rx+42.5,ry+3.2,label,1,on?0xffffffff:(darkish()?0xffe2e2e8:0xff33333b));
+    text_cc_fit(rx+42.5,iy+(mode==MODE_SETTINGS&&i==SET_OPACITY?5.5:8.5),
+            label,1.25,71,on?0xffffffff:(darkish()?0xffe2e2e8:0xff33333b));
     if(mode==MODE_SETTINGS&&i==SET_OPACITY){ /* slider track + knob */
-      double tx=rx+8, tw=69, ty=ry+12.5;
+      double tx=rx+8, tw=61, ty=iy+12.5;
       stroke_segment(tx,ty,tx+tw,ty,2.2,darkish()?0xff2b2b32:0xff8f8f97);
       double t=(g_set.opacity-20)/80.0;
       stroke_segment(tx,ty,tx+tw*t,ty,2.2,0xffa58fd0);
@@ -752,9 +864,9 @@ static void draw_edit_bar(void){
   /* DONE / RESET fixed top buttons while dragging controls */
   CV.alpha=g_set.opacity/100.0;
   fill_rrect(9,4,77,20,8,0xff8657c2,0xff4e2b7e,0,1);
-  text_c(47.5,9.7,"DONE",1.7,0xffffffff);
+  text_cc(47.5,14,"DONE",1.7,0xffffffff);
   fill_rrect(402,4,77,20,8,0xff55555f,0xff2b2b32,0,1);
-  text_c(RX+43.5,9.7,"RESET",1.7,0xffececf0);
+  text_cc(RX+43.5,14,"RESET",1.7,0xffffffff);
   /* dashed-ish outline around each draggable group */
   for(int g=0;g<NGROUPS;g++){ clamp_pos(g);
     double x=kGroups[g].x+g_pos[g][0], y=kGroups[g].y+g_pos[g][1];
