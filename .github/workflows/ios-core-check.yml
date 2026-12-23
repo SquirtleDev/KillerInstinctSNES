@@ -2,7 +2,7 @@ name: ios-core-check
 on: [push, pull_request]
 jobs:
   check:
-    runs-on: macos-14
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - run: sh scripts/fetch-deps.sh
