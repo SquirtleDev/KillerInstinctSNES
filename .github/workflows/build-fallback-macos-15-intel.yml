@@ -1,0 +1,110 @@
+name: Build SNES IPA (macos-15-intel fallback)
+# Manual only. Builds the INTERPRETER-ONLY app (no ROM, no src/gen in
+# CI) for arm64 iOS and packages an unsigned IPA artifact. The player
+# imports their own ROM on first launch (ios/ios_rom_import.m) and it
+# runs on the interpreter tier. Sign with your own method.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+jobs:
+  ipa:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+      - name: Fetch pinned snesrecomp + recomp-ui
+        run: sh scripts/fetch-deps.sh
+      - name: Configure (iOS arm64, interpreter only)
+        run: >
+          cmake -S . -B build-ios -G Xcode
+          -DCMAKE_SYSTEM_NAME=iOS
+          -DCMAKE_OSX_SYSROOT=iphoneos
+          -DCMAKE_OSX_ARCHITECTURES=arm64
+          -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+          -DKI_INTERPRETER_ONLY=ON
+          -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO
+      - name: Build
+        run: cmake --build build-ios --config Release -- -sdk iphoneos CODE_SIGNING_ALLOWED=NO
+      - name: Package unsigned IPA
+        run: |
+          # Package the whole Xcode-built .app bundle. Hand-assembling
+          # Payload/<name>.app from the raw binary + ios/Info.plist shipped
+          # a bundle whose Info.plist lacked CFBundleExecutable, so
+          # LiveContainer tried to map "...app/(null)".
+          APP=$(find build-ios -path '*Release-iphoneos*' -name '*.app' -type d | head -1)
+          test -n "$APP" || APP=$(find build-ios -name '*.app' -type d | head -1)
+          test -n "$APP"
+          echo "app bundle: $APP"
+          rm -rf Payload && mkdir Payload
+          cp -R "$APP" Payload/KillerInstinctSNESRecomp.app
+          BUNDLE=Payload/KillerInstinctSNESRecomp.app
+          # Xcode may generate its own Info.plist (GENERATE_INFOPLIST_FILE)
+          # instead of using ios/Info.plist, dropping CFBundleExecutable.
+          # Inject the essential keys regardless, then assert.
+          python3 - "$BUNDLE/Info.plist" <<'PYEOF'
+          import plistlib, sys
+          path = sys.argv[1]
+          try:
+              with open(path, 'rb') as f: info = plistlib.load(f)
+          except Exception:
+              info = {}
+          info.update({
+              'CFBundleExecutable': 'KillerInstinctSNESRecomp',
+              'CFBundleName': 'KillerInstinctSNESRecomp',
+              'CFBundleDisplayName': 'Killer Instinct',
+              'CFBundleIdentifier': 'com.killerinstinct.snes',
+              'CFBundlePackageType': 'APPL',
+              'CFBundleInfoDictionaryVersion': '6.0',
+              'CFBundleShortVersionString': info.get('CFBundleShortVersionString', '0.1.0'),
+              'CFBundleVersion': info.get('CFBundleVersion', '1'),
+              'LSRequiresIPhoneOS': True,
+              'UIRequiresFullScreen': True,
+              'UISupportedInterfaceOrientations': [
+                  'UIInterfaceOrientationLandscapeLeft',
+                  'UIInterfaceOrientationLandscapeRight'],
+              'CFBundleIcons': {'CFBundlePrimaryIcon': {
+                  'CFBundleIconFiles': ['AppIcon60x60', 'AppIcon76x76',
+                                        'AppIcon83.5x83.5', 'AppIcon1024'],
+                  'UIPrerenderedIcon': True}},
+              'UIFileSharingEnabled': True,
+              'LSSupportsOpeningDocumentsInPlace': True,
+          })
+          with open(path, 'wb') as f: plistlib.dump(info, f)
+          print('Info.plist keys:', sorted(info))
+          PYEOF
+          # App icon: user-supplied cover embedded base64 in
+          # ios/make_icon.py (snapshot pushes are UTF-8 only), square-fit
+          # whole with reflected smoke padding, no crop/stretch.
+          python3 ios/make_icon.py "$BUNDLE/AppIcon1024.png" 1024
+          python3 ios/make_icon.py "$BUNDLE/AppIcon60x60@2x.png" 120
+          python3 ios/make_icon.py "$BUNDLE/AppIcon60x60@3x.png" 180
+          python3 ios/make_icon.py "$BUNDLE/AppIcon76x76@2x.png" 152
+          python3 ios/make_icon.py "$BUNDLE/AppIcon83.5x83.5@2x.png" 167
+          test -f "$BUNDLE/AppIcon1024.png"
+          test -f "$BUNDLE/AppIcon60x60@3x.png"
+          EXEC=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$BUNDLE/Info.plist")
+          echo "CFBundleExecutable=$EXEC"
+          test -n "$EXEC"
+          test -f "$BUNDLE/$EXEC"
+          chmod +x "$BUNDLE/$EXEC"
+          ls -la "$BUNDLE"
+          zip -r KillerInstinctSNES.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KillerInstinctSNES
+          path: KillerInstinctSNES.ipa
+      - name: Publish IPA to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Killer Instinct SNES — build ${{ github.run_number }}
+          body: |
+            Unsigned `KillerInstinctSNES.ipa` (bundle ID `com.killerinstinct.snes`).
+            Sign/install with your own method, launch, and import your own
+            Killer Instinct USA v1.1 ROM (.sfc/.smc) on first launch.
+            No ROM is included.
+          files: KillerInstinctSNES.ipa
+          fail_on_unmatched_files: true
